@@ -24,6 +24,7 @@ class MainActivity : Activity() {
 
     private lateinit var filament: FilamentRenderer
     private lateinit var root: FrameLayout
+    private lateinit var addButton: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -32,7 +33,7 @@ class MainActivity : Activity() {
         val surfaceView = SurfaceView(this)
         root.addView(surfaceView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
 
-        val addButton = Button(this).apply {
+        addButton = Button(this).apply {
             text = "+ Add model"
             setOnClickListener { showModelPicker() }
         }
@@ -72,6 +73,13 @@ class MainActivity : Activity() {
             leftMargin = dp(16) + offset / 2
             topMargin = dp(80) + offset
         }
+
+        container.onActivated = {
+            container.bringToFront()    // Android view on top
+            addButton.bringToFront()    // keep the Add button above every box
+            filament.bringToFront(slot) // 3D drawn on top
+        }
+
         // Insert below the Add button so the button stays on top.
         root.addView(container, root.childCount - 1, params)
     }

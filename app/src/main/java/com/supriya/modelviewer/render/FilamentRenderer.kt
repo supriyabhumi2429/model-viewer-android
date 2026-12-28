@@ -96,6 +96,11 @@ class FilamentRenderer(
         if (slots.remove(slot)) slot.destroy()
     }
 
+    /** Draws this slot last, i.e. on top of the others. */
+    fun bringToFront(slot: ModelSlot) {
+        if (slots.remove(slot)) slots.add(slot)
+    }
+
     fun start() = choreographer.postFrameCallback(this)
 
     fun stop() = choreographer.removeFrameCallback(this)
