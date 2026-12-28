@@ -1,6 +1,8 @@
 package com.supriya.modelviewer.render
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.view.Choreographer
 import android.view.Surface
 import android.view.SurfaceView
@@ -16,13 +18,26 @@ import com.google.android.filament.View
 import com.google.android.filament.Viewport
 import com.google.android.filament.android.UiHelper
 import com.google.android.filament.gltfio.AssetLoader
+import com.google.android.filament.gltfio.FilamentAsset
 import com.google.android.filament.gltfio.ResourceLoader
 import com.google.android.filament.gltfio.UbershaderProvider
 import com.supriya.modelviewer.labels.GlbLabelParser
+import com.supriya.modelviewer.labels.LabelDef
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
-/** Owns the single Filament engine, surface and render loop for all models. */
+/**
+ * Owns the single Filament engine, surface and render loop for all models.
+ *
+ * Performance notes:
+ * - One engine, one swap chain, one View per model (viewports), never one surface per model.
+ * - Render on demand: a frame is drawn only when something changed (gesture, load, close).
+ *   When nothing moves, the GPU is idle: no battery drain, no heat, no thermal throttling.
+ * - File reading and label parsing run on a background thread; textures decode on
+ *   Filament's worker threads (async ResourceLoader), so the UI never freezes while loading.
+ */
 class FilamentRenderer(
     private val context: Context,
     surfaceView: SurfaceView,
@@ -48,9 +63,19 @@ class FilamentRenderer(
     private val backgroundCamera: Camera = engine.createCamera(backgroundCameraEntity)
     private val backgroundView: View = engine.createView()
 
+    private val ioExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
+
     /** Draw order = z-order: later slots are drawn on top. */
     val slots = mutableListOf<ModelSlot>()
     private var surfaceHeight = 0
+
+    private var running = false
+    private var frameRequested = false
+    private var destroyed = false
+
+    /** Asset whose textures are still uploading asynchronously (one at a time). */
+    private var asyncAsset: FilamentAsset? = null
 
     init {
         renderer.setClearOptions(Renderer.ClearOptions(0.11, 0.12, 0.14, 1.0, 0, true, true))
@@ -75,6 +100,7 @@ class FilamentRenderer(
             override fun onNativeWindowChanged(surface: Surface) {
                 swapChain?.let { engine.destroySwapChain(it) }
                 swapChain = engine.createSwapChain(surface)
+                requestRender()
             }
 
             override fun onDetachedFromSurface() {
@@ -88,45 +114,99 @@ class FilamentRenderer(
             override fun onResized(width: Int, height: Int) {
                 surfaceHeight = height
                 backgroundView.setViewport(Viewport(0, 0, width, height))
+                requestRender()
             }
         })
         uiHelper.attachTo(surfaceView)
     }
 
-    fun addModel(assetPath: String): ModelSlot {
-        val bytes = context.assets.open(assetPath).use { it.readBytes() }
-        val labelDefs = GlbLabelParser.parse(bytes)
+    /**
+     * Loads a model without blocking the UI thread.
+     * Reading the file and parsing labels happen on a background thread; Filament calls
+     * (which must stay on the main thread) happen when the data is ready.
+     * [onLoaded] receives null if the file could not be loaded.
+     */
+    fun addModelAsync(assetPath: String, onLoaded: (ModelSlot?) -> Unit) {
+        ioExecutor.execute {
+            val prepared: Pair<ByteBuffer, List<LabelDef>>? = try {
+                val bytes = context.assets.open(assetPath).use { it.readBytes() }
+                val labelDefs = GlbLabelParser.parse(bytes)
+                val buffer = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder())
+                buffer.put(bytes)
+                buffer.rewind()
+                buffer to labelDefs
+            } catch (e: Exception) {
+                null
+            }
+            mainHandler.post {
+                if (destroyed) return@post
+                onLoaded(prepared?.let { (buffer, labels) -> createSlot(buffer, labels) })
+            }
+        }
+    }
 
-        val buffer = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder())
-        buffer.put(bytes)
-        buffer.rewind()
-
-        val asset = assetLoader.createAsset(buffer)
-            ?: error("Could not parse $assetPath")
-        resourceLoader.loadResources(asset)
+    private fun createSlot(buffer: ByteBuffer, labelDefs: List<LabelDef>): ModelSlot? {
+        val asset = assetLoader.createAsset(buffer) ?: return null
 
         val slot = ModelSlot(engine, assetLoader, asset, indirectLight, sun, labelDefs)
-        asset.releaseSourceData()
+        slot.onChanged = { requestRender() }
+
+        if (asyncAsset == null && resourceLoader.asyncBeginLoad(asset)) {
+            // Textures decode on Filament's worker threads; doFrame() finishes the upload.
+            asyncAsset = asset
+        } else {
+            // Fallback: another load is still running, so load this one synchronously.
+            resourceLoader.loadResources(asset)
+            asset.releaseSourceData()
+            resourceLoader.evictResourceData()
+        }
+
         slots += slot
+        requestRender()
         return slot
     }
 
     fun removeModel(slot: ModelSlot) {
-        if (slots.remove(slot)) slot.destroy()
+        if (!slots.remove(slot)) return
+        if (slot.asset == asyncAsset) {
+            resourceLoader.asyncCancelLoad()
+            asyncAsset = null
+        }
+        slot.onChanged = null
+        slot.destroy()
+        requestRender()
     }
 
     /** Draws this slot last, i.e. on top of the others. */
     fun bringToFront(slot: ModelSlot) {
         if (slots.remove(slot)) slots.add(slot)
+        requestRender()
     }
 
-    fun start() = choreographer.postFrameCallback(this)
+    /** Schedules exactly one frame on the next vsync (no-op if one is already scheduled). */
+    fun requestRender() {
+        if (!running || frameRequested) return
+        frameRequested = true
+        choreographer.postFrameCallback(this)
+    }
 
-    fun stop() = choreographer.removeFrameCallback(this)
+    fun start() {
+        running = true
+        requestRender()
+    }
+
+    fun stop() {
+        running = false
+        frameRequested = false
+        choreographer.removeFrameCallback(this)
+    }
 
     override fun doFrame(frameTimeNanos: Long) {
-        choreographer.postFrameCallback(this)
-        val sc = swapChain ?: return
+        frameRequested = false
+        val sc = swapChain ?: return // a new surface will request a frame
+
+        updateAsyncLoad()
+
         if (renderer.beginFrame(sc, frameTimeNanos)) {
             renderer.render(backgroundView)
             for (slot in slots) {
@@ -134,12 +214,36 @@ class FilamentRenderer(
                 renderer.render(slot.view)
             }
             renderer.endFrame()
+        } else {
+            // Filament skipped this frame (GPU still busy). Try again on the next vsync.
+            requestRender()
         }
     }
 
+    /** Finishes asynchronous texture uploads a little each frame. */
+    private fun updateAsyncLoad() {
+        val asset = asyncAsset ?: return
+        resourceLoader.asyncUpdateLoad()
+        if (resourceLoader.asyncGetLoadProgress() >= 1f) {
+            asset.releaseSourceData()          // CPU copy of the glb is no longer needed
+            resourceLoader.evictResourceData() // free the loader's cached buffers
+            asyncAsset = null
+        }
+        requestRender() // keep drawing until the textures are complete, then one final frame
+    }
+
     fun destroy() {
+        destroyed = true
         stop()
-        slots.forEach { it.destroy() }
+        ioExecutor.shutdownNow()
+        if (asyncAsset != null) {
+            resourceLoader.asyncCancelLoad()
+            asyncAsset = null
+        }
+        slots.forEach {
+            it.onChanged = null
+            it.destroy()
+        }
         slots.clear()
         uiHelper.detach()
 

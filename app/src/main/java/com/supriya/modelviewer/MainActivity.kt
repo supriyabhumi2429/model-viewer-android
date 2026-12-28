@@ -12,6 +12,7 @@ import android.widget.FrameLayout
 import android.widget.Toast
 import com.google.android.filament.gltfio.Gltfio
 import com.supriya.modelviewer.render.FilamentRenderer
+import com.supriya.modelviewer.render.ModelSlot
 import com.supriya.modelviewer.ui.ModelContainerView
 
 class MainActivity : Activity() {
@@ -59,13 +60,23 @@ class MainActivity : Activity() {
     }
 
     private fun addModel(file: String, title: String) {
-        val slot = try {
-            filament.addModel("models/$file")
-        } catch (e: Exception) {
-            Toast.makeText(this, "Could not load $title", Toast.LENGTH_SHORT).show()
-            return
-        }
+        // Disable the button while loading: avoids double taps and keeps one load at a time.
+        addButton.isEnabled = false
+        addButton.text = "Loading…"
 
+        filament.addModelAsync("models/$file") { slot ->
+            addButton.isEnabled = true
+            addButton.text = "+ Add model"
+
+            if (slot == null) {
+                Toast.makeText(this, "Could not load $title", Toast.LENGTH_SHORT).show()
+                return@addModelAsync
+            }
+            showContainer(slot, title)
+        }
+    }
+
+    private fun showContainer(slot: ModelSlot, title: String) {
         val container = ModelContainerView(this, slot, title)
         val size = (resources.displayMetrics.widthPixels * 0.6f).toInt()
         val offset = dp(40) * (filament.slots.size - 1)
@@ -83,10 +94,6 @@ class MainActivity : Activity() {
         container.onCloseRequested = {
             root.removeView(container)  // remove the box from the screen
             filament.removeModel(slot)  // free the model's GPU and CPU memory
-        }
-
-        container.onLabelsToggled = { visible ->
-            // Labels are drawn in Step 18; the toggle state is already tracked.
         }
 
         // Insert below the Add button so the button stays on top.

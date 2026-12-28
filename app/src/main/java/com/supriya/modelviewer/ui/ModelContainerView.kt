@@ -221,7 +221,7 @@ class ModelContainerView(
 
     /** Copies this view's on-screen rectangle into the slot, so the renderer can update the viewport. */
     fun syncBounds() {
-        slot.screenRect.set(x.toInt(), y.toInt(), (x + width).toInt(), (y + height).toInt())
+        slot.setScreenRect(x.toInt(), y.toInt(), (x + width).toInt(), (y + height).toInt())
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()

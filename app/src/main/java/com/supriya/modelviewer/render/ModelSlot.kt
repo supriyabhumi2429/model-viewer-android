@@ -32,7 +32,10 @@ class ModelSlot(
     val camera: Camera = engine.createCamera(cameraEntity)
     val view: View = engine.createView()
 
-    /** Container rectangle in screen pixels (top-left origin). Written by the UI. */
+    /** Called whenever something visible changes, so the renderer can draw a new frame. */
+    var onChanged: (() -> Unit)? = null
+
+    /** Container rectangle in screen pixels (top-left origin). Written by the UI via setScreenRect. */
     val screenRect = Rect()
     private val appliedRect = Rect()
     private var appliedSurfaceHeight = -1
@@ -63,6 +66,17 @@ class ModelSlot(
         view.setAntiAliasing(View.AntiAliasing.NONE)
         view.setDithering(View.Dithering.NONE)
 
+        // Low-end GPU settings: render the 3D at 75% resolution (upscaled) and use a
+        // smaller HDR colour buffer. Labels and UI stay sharp because they are Android views.
+        view.setDynamicResolutionOptions(View.DynamicResolutionOptions().apply {
+            enabled = true
+            minScale = RENDER_SCALE
+            maxScale = RENDER_SCALE
+        })
+        view.setRenderQuality(View.RenderQuality().apply {
+            hdrColorBuffer = View.QualityLevel.LOW
+        })
+
         camera.setExposure(16f, 1f / 125f, 100f)
 
         val box = asset.boundingBox
@@ -73,6 +87,15 @@ class ModelSlot(
         applyCamera()
 
         labels = resolveLabels(labelDefs)
+    }
+
+    /** Updates the box rectangle; requests a frame only if it actually changed. */
+    fun setScreenRect(left: Int, top: Int, right: Int, bottom: Int) {
+        if (screenRect.left == left && screenRect.top == top &&
+            screenRect.right == right && screenRect.bottom == bottom
+        ) return
+        screenRect.set(left, top, right, bottom)
+        onChanged?.invoke()
     }
 
     /** Finds each labelled node in the loaded scene and reads its world position once. */
@@ -110,6 +133,7 @@ class ModelSlot(
         val eyeY = cy + distance * sin(pitch)
         val eyeZ = cz + distance * cos(pitch) * cos(yaw)
         camera.lookAt(eyeX, eyeY, eyeZ, cx, cy, cz, 0.0, 1.0, 0.0)
+        onChanged?.invoke()
     }
 
     private fun ensureProjection(width: Int, height: Int) {
@@ -182,3 +206,5 @@ class ModelSlot(
         EntityManager.get().destroy(cameraEntity)
     }
 }
+
+private const val RENDER_SCALE = 0.75f
