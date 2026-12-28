@@ -10,6 +10,8 @@ import com.google.android.filament.View
 import com.google.android.filament.Viewport
 import com.google.android.filament.gltfio.AssetLoader
 import com.google.android.filament.gltfio.FilamentAsset
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 /** One 3D model on screen: its own scene, camera and view (viewport). */
@@ -33,6 +35,11 @@ class ModelSlot(
     private val center = FloatArray(3)
     private var radius = 1f
 
+    // Orbit camera state (interaction mode).
+    private var yaw = 0.0
+    private var pitch = 0.0
+    private var distance = 1.0
+
     init {
         scene.setIndirectLight(indirectLight)
         scene.addEntity(sunEntity)
@@ -50,12 +57,32 @@ class ModelSlot(
         box.getCenter(center)
         val h = box.halfExtent
         radius = sqrt(h[0] * h[0] + h[1] * h[1] + h[2] * h[2]).coerceAtLeast(0.001f)
+        distance = radius * 2.5
+        applyCamera()
+    }
 
-        camera.lookAt(
-            center[0].toDouble(), center[1].toDouble(), (center[2] + radius * 2.5f).toDouble(),
-            center[0].toDouble(), center[1].toDouble(), center[2].toDouble(),
-            0.0, 1.0, 0.0,
-        )
+    /** One-finger drag in interaction mode: rotate around the model. */
+    fun orbit(dxPx: Float, dyPx: Float, viewWidthPx: Int) {
+        val radiansPerPixel = Math.PI / viewWidthPx.coerceAtLeast(1)
+        yaw -= dxPx * radiansPerPixel
+        pitch = (pitch + dyPx * radiansPerPixel).coerceIn(-1.4, 1.4)
+        applyCamera()
+    }
+
+    /** Two-finger pinch in interaction mode: move the camera closer or further. */
+    fun zoom(scaleFactor: Float) {
+        distance = (distance / scaleFactor).coerceIn(radius * 0.8, radius * 8.0)
+        applyCamera()
+    }
+
+    private fun applyCamera() {
+        val cx = center[0].toDouble()
+        val cy = center[1].toDouble()
+        val cz = center[2].toDouble()
+        val eyeX = cx + distance * cos(pitch) * sin(yaw)
+        val eyeY = cy + distance * sin(pitch)
+        val eyeZ = cz + distance * cos(pitch) * cos(yaw)
+        camera.lookAt(eyeX, eyeY, eyeZ, cx, cy, cz, 0.0, 1.0, 0.0)
     }
 
     /** Applies screenRect to the Filament viewport, only when something changed. */

@@ -80,6 +80,15 @@ class MainActivity : Activity() {
             filament.bringToFront(slot) // 3D drawn on top
         }
 
+        container.onCloseRequested = {
+            root.removeView(container)  // remove the box from the screen
+            filament.removeModel(slot)  // free the model's GPU and CPU memory
+        }
+
+        container.onLabelsToggled = { visible ->
+            // Labels are drawn in Step 18; the toggle state is already tracked.
+        }
+
         // Insert below the Add button so the button stays on top.
         root.addView(container, root.childCount - 1, params)
     }

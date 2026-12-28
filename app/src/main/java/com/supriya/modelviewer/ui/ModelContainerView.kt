@@ -8,6 +8,7 @@ import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.TextView
 import com.supriya.modelviewer.render.ModelSlot
 
@@ -22,29 +23,39 @@ class ModelContainerView(
 ) : FrameLayout(context) {
 
     var mode = InteractionMode.NORMAL
+        private set
+    var labelsVisible = false
+        private set
 
     /** Called when the user touches this box, so the host can bring it to the front. */
     var onActivated: (() -> Unit)? = null
+    var onCloseRequested: (() -> Unit)? = null
+    var onLabelsToggled: ((Boolean) -> Unit)? = null
 
     private val minSize = dp(120)
     private var lastX = 0f
     private var lastY = 0f
 
+    private val border = GradientDrawable()
+    private val interactButton: TextView
+    private val labelButton: TextView
+
     private val scaleDetector = ScaleGestureDetector(
         context,
         object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScale(detector: ScaleGestureDetector): Boolean {
-                if (mode == InteractionMode.NORMAL) resizeBy(detector.scaleFactor)
+                when (mode) {
+                    InteractionMode.NORMAL -> resizeBy(detector.scaleFactor)
+                    InteractionMode.INTERACT -> slot.zoom(detector.scaleFactor)
+                }
                 return true
             }
         },
     )
 
     init {
-        background = GradientDrawable().apply {
-            setColor(Color.TRANSPARENT)
-            setStroke(dp(2), Color.parseColor("#99FFFFFF"))
-        }
+        background = border
+        updateBorder()
 
         val label = TextView(context).apply {
             text = title
@@ -53,6 +64,56 @@ class ModelContainerView(
             setPadding(dp(8), dp(4), dp(8), dp(4))
         }
         addView(label, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START))
+
+        interactButton = makeButton("⟳") { toggleInteraction() }
+        labelButton = makeButton("🏷") { toggleLabels() }
+        val closeButton = makeButton("✕") { onCloseRequested?.invoke() }
+
+        val buttonBar = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(interactButton)
+            addView(labelButton)
+            addView(closeButton)
+        }
+        addView(buttonBar, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END))
+        updateButtons()
+    }
+
+    private fun makeButton(symbol: String, onClick: () -> Unit): TextView =
+        TextView(context).apply {
+            text = symbol
+            textSize = 16f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            minWidth = dp(40)
+            minHeight = dp(40)
+            setOnClickListener {
+                onActivated?.invoke()
+                onClick()
+            }
+        }
+
+    private fun toggleInteraction() {
+        mode = if (mode == InteractionMode.NORMAL) InteractionMode.INTERACT else InteractionMode.NORMAL
+        updateBorder()
+        updateButtons()
+    }
+
+    private fun toggleLabels() {
+        labelsVisible = !labelsVisible
+        updateButtons()
+        onLabelsToggled?.invoke(labelsVisible)
+    }
+
+    private fun updateBorder() {
+        val color = if (mode == InteractionMode.INTERACT) Color.parseColor("#FFA726") else Color.parseColor("#99FFFFFF")
+        border.setColor(Color.TRANSPARENT)
+        border.setStroke(dp(2), color)
+    }
+
+    private fun updateButtons() {
+        interactButton.setBackgroundColor(if (mode == InteractionMode.INTERACT) Color.parseColor("#AAFFA726") else Color.TRANSPARENT)
+        labelButton.setBackgroundColor(if (labelsVisible) Color.parseColor("#AA42A5F5") else Color.TRANSPARENT)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -74,7 +135,7 @@ class ModelContainerView(
                 if (event.pointerCount == 1 && !scaleDetector.isInProgress) {
                     when (mode) {
                         InteractionMode.NORMAL -> moveWithFinger(event)
-                        InteractionMode.INTERACT -> Unit // Step 16: rotate the model
+                        InteractionMode.INTERACT -> rotateWithFinger(event)
                     }
                 }
             }
@@ -97,6 +158,14 @@ class ModelContainerView(
         lastY = fingerY
         keepOnScreen()
         syncBounds()
+    }
+
+    private fun rotateWithFinger(event: MotionEvent) {
+        val fingerX = x + event.getX(0)
+        val fingerY = y + event.getY(0)
+        slot.orbit(fingerX - lastX, fingerY - lastY, width)
+        lastX = fingerX
+        lastY = fingerY
     }
 
     private fun resizeBy(factor: Float) {
