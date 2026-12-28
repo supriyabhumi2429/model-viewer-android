@@ -12,17 +12,23 @@ android {
         applicationId = "com.supriya.modelviewer"
         minSdk = 24
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        // Real phones only: drop x86/x86_64 (emulator) native libraries to roughly halve the APK.
+        ndk {
+            abiFilters.addAll(listOf("armeabi-v7a", "arm64-v8a"))
+        }
     }
 
     buildTypes {
         release {
+            // R8 package-scoped optimization made a kotlin-stdlib class inaccessible at runtime
+            // (IllegalAccessError, release builds only), so it is disabled.
             optimization {
-                enable = true
-                packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
+                enable = false
             }
         }
     }
