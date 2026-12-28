@@ -4,12 +4,16 @@ import android.content.Context
 import android.view.Choreographer
 import android.view.Surface
 import android.view.SurfaceView
+import com.google.android.filament.Camera
 import com.google.android.filament.Engine
 import com.google.android.filament.EntityManager
 import com.google.android.filament.IndirectLight
 import com.google.android.filament.LightManager
 import com.google.android.filament.Renderer
+import com.google.android.filament.Scene
 import com.google.android.filament.SwapChain
+import com.google.android.filament.View
+import com.google.android.filament.Viewport
 import com.google.android.filament.android.UiHelper
 import com.google.android.filament.gltfio.AssetLoader
 import com.google.android.filament.gltfio.ResourceLoader
@@ -36,12 +40,23 @@ class FilamentRenderer(
     private val sun: Int = EntityManager.get().create()
     private val indirectLight: IndirectLight
 
+    // Empty full-screen view drawn first every frame, so the screen is cleared
+    // even when no models are loaded (otherwise the last frame stays on screen).
+    private val backgroundScene: Scene = engine.createScene()
+    private val backgroundCameraEntity: Int = EntityManager.get().create()
+    private val backgroundCamera: Camera = engine.createCamera(backgroundCameraEntity)
+    private val backgroundView: View = engine.createView()
+
     /** Draw order = z-order: later slots are drawn on top. */
     val slots = mutableListOf<ModelSlot>()
     private var surfaceHeight = 0
 
     init {
         renderer.setClearOptions(Renderer.ClearOptions(0.11, 0.12, 0.14, 1.0, 0, true, true))
+
+        backgroundView.setScene(backgroundScene)
+        backgroundView.setCamera(backgroundCamera)
+        backgroundView.setPostProcessingEnabled(false)
 
         LightManager.Builder(LightManager.Type.DIRECTIONAL)
             .color(1f, 1f, 1f)
@@ -71,6 +86,7 @@ class FilamentRenderer(
 
             override fun onResized(width: Int, height: Int) {
                 surfaceHeight = height
+                backgroundView.setViewport(Viewport(0, 0, width, height))
             }
         })
         uiHelper.attachTo(surfaceView)
@@ -109,6 +125,7 @@ class FilamentRenderer(
         choreographer.postFrameCallback(this)
         val sc = swapChain ?: return
         if (renderer.beginFrame(sc, frameTimeNanos)) {
+            renderer.render(backgroundView)
             for (slot in slots) {
                 slot.updateViewport(surfaceHeight)
                 renderer.render(slot.view)
@@ -122,6 +139,12 @@ class FilamentRenderer(
         slots.forEach { it.destroy() }
         slots.clear()
         uiHelper.detach()
+
+        engine.destroyView(backgroundView)
+        engine.destroyScene(backgroundScene)
+        engine.destroyCameraComponent(backgroundCameraEntity)
+        EntityManager.get().destroy(backgroundCameraEntity)
+
         resourceLoader.destroy()
         assetLoader.destroy()
         materialProvider.destroyMaterials()
