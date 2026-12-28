@@ -36,8 +36,8 @@ class FilamentRenderer(
     private val sun: Int = EntityManager.get().create()
     private val indirectLight: IndirectLight
 
+    /** Draw order = z-order: later slots are drawn on top. */
     val slots = mutableListOf<ModelSlot>()
-    private var surfaceWidth = 0
     private var surfaceHeight = 0
 
     init {
@@ -70,9 +70,7 @@ class FilamentRenderer(
             }
 
             override fun onResized(width: Int, height: Int) {
-                surfaceWidth = width
                 surfaceHeight = height
-                for (slot in slots) slot.setViewport(0, 0, width, height)
             }
         })
         uiHelper.attachTo(surfaceView)
@@ -91,8 +89,11 @@ class FilamentRenderer(
 
         val slot = ModelSlot(engine, assetLoader, asset, indirectLight, sun)
         slots += slot
-        if (surfaceWidth > 0) slot.setViewport(0, 0, surfaceWidth, surfaceHeight)
         return slot
+    }
+
+    fun removeModel(slot: ModelSlot) {
+        if (slots.remove(slot)) slot.destroy()
     }
 
     fun start() = choreographer.postFrameCallback(this)
@@ -103,7 +104,10 @@ class FilamentRenderer(
         choreographer.postFrameCallback(this)
         val sc = swapChain ?: return
         if (renderer.beginFrame(sc, frameTimeNanos)) {
-            for (slot in slots) renderer.render(slot.view)
+            for (slot in slots) {
+                slot.updateViewport(surfaceHeight)
+                renderer.render(slot.view)
+            }
             renderer.endFrame()
         }
     }
