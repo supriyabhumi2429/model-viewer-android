@@ -10,6 +10,7 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.supriya.modelviewer.labels.LabelOverlayView
 import com.supriya.modelviewer.render.ModelSlot
 
 /** The two gesture modes. They must never mix. */
@@ -37,6 +38,7 @@ class ModelContainerView(
     private var lastY = 0f
 
     private val border = GradientDrawable()
+    private val labelOverlay = LabelOverlayView(context, slot)
     private val interactButton: TextView
     private val labelButton: TextView
 
@@ -46,7 +48,10 @@ class ModelContainerView(
             override fun onScale(detector: ScaleGestureDetector): Boolean {
                 when (mode) {
                     InteractionMode.NORMAL -> resizeBy(detector.scaleFactor)
-                    InteractionMode.INTERACT -> slot.zoom(detector.scaleFactor)
+                    InteractionMode.INTERACT -> {
+                        slot.zoom(detector.scaleFactor)
+                        refreshLabels()
+                    }
                 }
                 return true
             }
@@ -56,6 +61,10 @@ class ModelContainerView(
     init {
         background = border
         updateBorder()
+
+        // Labels sit under the title and buttons; hidden until the user turns them on.
+        labelOverlay.visibility = View.GONE
+        addView(labelOverlay, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
 
         val label = TextView(context).apply {
             text = title
@@ -101,8 +110,15 @@ class ModelContainerView(
 
     private fun toggleLabels() {
         labelsVisible = !labelsVisible
+        labelOverlay.visibility = if (labelsVisible) View.VISIBLE else View.GONE
+        refreshLabels()
         updateButtons()
         onLabelsToggled?.invoke(labelsVisible)
+    }
+
+    /** Labels only need redrawing when the camera or box size changes, not every frame. */
+    private fun refreshLabels() {
+        if (labelsVisible) labelOverlay.invalidate()
     }
 
     private fun updateBorder() {
@@ -158,6 +174,7 @@ class ModelContainerView(
         lastY = fingerY
         keepOnScreen()
         syncBounds()
+        // No label redraw needed: labels are children of this box and move with it.
     }
 
     private fun rotateWithFinger(event: MotionEvent) {
@@ -166,6 +183,7 @@ class ModelContainerView(
         slot.orbit(fingerX - lastX, fingerY - lastY, width)
         lastX = fingerX
         lastY = fingerY
+        refreshLabels()
     }
 
     private fun resizeBy(factor: Float) {
@@ -181,7 +199,7 @@ class ModelContainerView(
 
         params.width = newWidth
         params.height = newHeight
-        layoutParams = params // triggers layout -> onLayout -> syncBounds
+        layoutParams = params // triggers layout -> onLayout -> syncBounds; overlay redraws on size change
     }
 
     /** Keeps at least 48dp of the box visible so it can always be grabbed again. */

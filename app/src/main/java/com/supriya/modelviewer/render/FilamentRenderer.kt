@@ -18,6 +18,7 @@ import com.google.android.filament.android.UiHelper
 import com.google.android.filament.gltfio.AssetLoader
 import com.google.android.filament.gltfio.ResourceLoader
 import com.google.android.filament.gltfio.UbershaderProvider
+import com.supriya.modelviewer.labels.GlbLabelParser
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -94,6 +95,8 @@ class FilamentRenderer(
 
     fun addModel(assetPath: String): ModelSlot {
         val bytes = context.assets.open(assetPath).use { it.readBytes() }
+        val labelDefs = GlbLabelParser.parse(bytes)
+
         val buffer = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder())
         buffer.put(bytes)
         buffer.rewind()
@@ -101,9 +104,9 @@ class FilamentRenderer(
         val asset = assetLoader.createAsset(buffer)
             ?: error("Could not parse $assetPath")
         resourceLoader.loadResources(asset)
-        asset.releaseSourceData()
 
-        val slot = ModelSlot(engine, assetLoader, asset, indirectLight, sun)
+        val slot = ModelSlot(engine, assetLoader, asset, indirectLight, sun, labelDefs)
+        asset.releaseSourceData()
         slots += slot
         return slot
     }
